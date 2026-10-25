@@ -33,6 +33,7 @@ import zhiqiu.kongkim.media.MediaTrack
 import zhiqiu.kongkim.media.PlaybackService
 import zhiqiu.kongkim.media.WeekParity
 import kotlin.math.abs
+import java.util.Calendar
 import java.util.UUID
 
 /** 可快退/快进的步长，单位秒 */
@@ -52,6 +53,12 @@ data class AlarmUiState(
     val alarms: List<AlarmItem> = emptyList(),
     val holidays: Set<String> = emptySet(),
     val thisWeekIsBigWeek: Boolean = true,
+)
+
+/** 保存、删除铃声后的一句反馈；缺精确闹钟权限时带「去设置」 */
+data class AlarmNotice(
+    val text: String,
+    val needExactPermission: Boolean = false,
 )
 
 class PlayerViewModel(application: Application) : AndroidViewModel(application) {
@@ -81,6 +88,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         )
     )
     val alarm: StateFlow<AlarmUiState> = _alarm.asStateFlow()
+
+    private val _notice = MutableStateFlow<AlarmNotice?>(null)
+    val notice: StateFlow<AlarmNotice?> = _notice.asStateFlow()
+
+    fun consumeNotice() {
+        _notice.value = null
+    }
 
     /** 小窗开关，设置项绑定；退出应用时是否自动进 PiP 由 [shouldEnterPictureInPicture] 判断 */
     private val _pipEnabled = MutableStateFlow(prefs.pipEnabled)
@@ -341,6 +355,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun addAlarm(alarm: AlarmItem) {
         persistAlarms(_alarm.value.alarms + alarm)
+        _notice.value = noticeFor("已添加", alarm)
     }
 
     fun updateAlarm(alarm: AlarmItem) {
@@ -348,13 +363,19 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val idx = list.indexOfFirst { it.id == alarm.id }
         if (idx < 0) return
         persistAlarms(list.toMutableList().also { it[idx] = alarm })
+        _notice.value = noticeFor("已保存", alarm)
     }
 
     fun deleteAlarm(id: String) {
+        val removed = _alarm.value.alarms.find { it.id == id } ?: return
+        val app = getApplication<Application>()
+        // 先撤掉这一条的系统闹钟，再从列表里拿掉；否则删了还会按旧时间响
+        AlarmScheduler.cancel(app, removed)
         val list = _alarm.value.alarms.filter { it.id != id }
         prefs.alarms = list
         _alarm.update { it.copy(alarms = list) }
-        AlarmScheduler.scheduleAll(getApplication())
+        AlarmScheduler.scheduleAll(app)
+        _notice.value = AlarmNotice("已删除 %02d:%02d".format(removed.hour, removed.minute))
     }
 
     fun toggleAlarm(id: String, enabled: Boolean) {
@@ -363,7 +384,63 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         if (idx < 0) return
         val updated = list[idx].copy(enabled = enabled)
         persistAlarms(list.toMutableList().also { it[idx] = updated })
+        if (enabled && !canScheduleExactAlarms()) {
+            _notice.value = AlarmNotice(
+                "已打开 %02d:%02d，但系统还没允许精确闹钟，到点可能不响".format(updated.hour, updated.minute),
+                needExactPermission = true,
+            )
+        }
     }
+
+    /** 列表上显示的下一次响铃，关着的不显示 */
+    fun nextRingText(alarm: AlarmItem): String {
+        if (!alarm.enabled) return ""
+        if (!canScheduleExactAlarms()) return "未允许精确闹钟，可能不响"
+        val trigger = AlarmRules.nextTriggerMillis(
+            alarm,
+            System.currentTimeMillis(),
+            _alarm.value.holidays,
+            prefs.bigWeekParityValue,
+        ) ?: return "按当前规则不会响"
+        return "下次 ${formatTrigger(trigger)}"
+    }
+
+    private fun noticeFor(verb: String, alarm: AlarmItem): AlarmNotice {
+        val time = "%02d:%02d".format(alarm.hour, alarm.minute)
+        val name = alarm.label.ifBlank { "铃声" }
+        if (!alarm.enabled) return AlarmNotice("$verb $name $time（未开启）")
+        val exact = canScheduleExactAlarms()
+        val trigger = AlarmRules.nextTriggerMillis(
+            alarm,
+            System.currentTimeMillis(),
+            _alarm.value.holidays,
+            prefs.bigWeekParityValue,
+        )
+        val whenText = when {
+            !exact -> "系统还没允许精确闹钟，到点可能不响"
+            trigger == null -> "按当前重复规则不会响"
+            else -> "下次 ${formatTrigger(trigger)}"
+        }
+        return AlarmNotice("$verb $name $time，$whenText", needExactPermission = !exact)
+    }
+
+    private fun formatTrigger(trigger: Long): String {
+        val cal = Calendar.getInstance().apply { timeInMillis = trigger }
+        val today = Calendar.getInstance()
+        val tomorrow = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, 1) }
+        val day = when {
+            sameDate(cal, today) -> "今天"
+            sameDate(cal, tomorrow) -> "明天"
+            else -> "周${DAY_LABELS[dayIndex(cal.get(Calendar.DAY_OF_WEEK))]}"
+        }
+        return "$day %02d:%02d".format(cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE))
+    }
+
+    private fun sameDate(a: Calendar, b: Calendar): Boolean =
+        a.get(Calendar.YEAR) == b.get(Calendar.YEAR) &&
+            a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR)
+
+    private fun dayIndex(calendarDay: Int): Int = (calendarDay - Calendar.MONDAY + 7) % 7
 
     // ---------- 节假日 ----------
 
@@ -404,16 +481,20 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun openExactAlarmSettings() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val app = getApplication<Application>()
-            app.startActivity(
-                Intent(
-                    Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-                    Uri.parse("package:${app.packageName}")
-                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
+            runCatching {
+                app.startActivity(
+                    Intent(
+                        Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                        Uri.parse("package:${app.packageName}")
+                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
         }
     }
 
     companion object {
+        private val DAY_LABELS = listOf("一", "二", "三", "四", "五", "六", "日")
+
         val SPEED_OPTIONS = AppPreferences.SPEED_OPTIONS
 
         /** 进度轮询间隔；暂停时不轮询 */

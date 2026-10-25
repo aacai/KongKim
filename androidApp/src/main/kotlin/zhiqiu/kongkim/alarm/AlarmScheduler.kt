@@ -44,10 +44,14 @@ object AlarmScheduler {
             Intent(context, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        alarmManager.setAlarmClock(
-            AlarmManager.AlarmClockInfo(trigger, showIntent),
-            pendingIntent(context, alarm)
-        )
+        try {
+            alarmManager.setAlarmClock(
+                AlarmManager.AlarmClockInfo(trigger, showIntent),
+                pendingIntent(context, alarm)
+            )
+        } catch (_: SecurityException) {
+            // 没给精确闹钟权限时系统会抛这个，别让保存铃声把界面崩掉
+        }
     }
 
     fun cancel(context: Context, alarm: AlarmItem) {

@@ -3,7 +3,7 @@
 package zhiqiu.kongkim.ui
 
 import android.Manifest
-import android.content.Context
+import android.app.TimePickerDialog
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -66,13 +66,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberDatePickerState
-import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -122,10 +124,25 @@ fun HomeScreen() {
     /** 正在编辑的闹钟：非 null 时弹编辑框；新建时是一个模板 */
     var editingAlarm by remember { mutableStateOf<AlarmItem?>(null) }
     var showHolidayManager by rememberSaveable { mutableStateOf(false) }
+    val notice by viewModel.notice.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
 
     val notificationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted -> notificationsEnabled = granted }
+
+    LaunchedEffect(notice) {
+        val current = notice ?: return@LaunchedEffect
+        val result = snackbarHostState.showSnackbar(
+            message = current.text,
+            actionLabel = if (current.needExactPermission) "去设置" else null,
+            duration = if (current.needExactPermission) SnackbarDuration.Long else SnackbarDuration.Short,
+        )
+        if (result == SnackbarResult.ActionPerformed) {
+            viewModel.openExactAlarmSettings()
+        }
+        viewModel.consumeNotice()
+    }
 
     LaunchedEffect(Unit) {
         viewModel.warmUpService()
@@ -163,7 +180,10 @@ fun HomeScreen() {
             return@Box
         }
 
-        Scaffold(containerColor = MaterialTheme.colorScheme.background) { innerPadding ->
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+        ) { innerPadding ->
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -237,24 +257,25 @@ fun HomeScreen() {
                     ) {
                         if (alarm.alarms.isEmpty()) {
                             Text(
-                                text = "还没有闹钟，点下面按钮新建",
+                                text = "还没有铃声。想加几条都行，早上、晚上、中午都可以，不需要的点右边删除。",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        alarm.alarms.forEach { item ->
-                            AlarmListRow(
-                                alarm = item,
-                                onToggle = { enabled ->
-                                    if (enabled && !viewModel.canScheduleExactAlarms()) {
-                                        viewModel.openExactAlarmSettings()
-                                    }
-                                    exactAlarmsAllowed = viewModel.canScheduleExactAlarms()
-                                    viewModel.toggleAlarm(item.id, enabled)
-                                },
-                                onClick = { editingAlarm = item }
-                            )
-                        }
+                        alarm.alarms
+                            .sortedWith(compareBy({ it.hour }, { it.minute }))
+                            .forEach { item ->
+                                AlarmListRow(
+                                    alarm = item,
+                                    nextText = viewModel.nextRingText(item),
+                                    onToggle = { enabled ->
+                                        viewModel.toggleAlarm(item.id, enabled)
+                                        exactAlarmsAllowed = viewModel.canScheduleExactAlarms()
+                                    },
+                                    onClick = { editingAlarm = item },
+                                    onDelete = { viewModel.deleteAlarm(item.id) },
+                                )
+                            }
 
                         Button(
                             onClick = { editingAlarm = viewModel.newAlarmTemplate() },
@@ -262,7 +283,7 @@ fun HomeScreen() {
                         ) {
                             Icon(Icons.Filled.Add, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
-                            Text("新建闹钟")
+                            Text("添加铃声")
                         }
 
                         // 节假日管理
@@ -305,7 +326,7 @@ fun HomeScreen() {
                         )
 
                         Text(
-                            text = "到点由本应用直接播放对应版本，不依赖系统铃声",
+                            text = "条数不限，点「添加铃声」就能再加。保存后会提示下次响铃时间；到点由本应用直接播放对应版本。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -413,8 +434,10 @@ private fun repeatSummary(alarm: AlarmItem): String {
 @Composable
 private fun AlarmListRow(
     alarm: AlarmItem,
+    nextText: String,
     onToggle: (Boolean) -> Unit,
     onClick: () -> Unit,
+    onDelete: () -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -439,8 +462,21 @@ private fun AlarmListRow(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            if (nextText.isNotEmpty()) {
+                Text(
+                    text = nextText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
         }
-        Spacer(Modifier.width(8.dp))
+        IconButton(onClick = onDelete) {
+            Icon(
+                imageVector = Icons.Filled.Delete,
+                contentDescription = "删除这条铃声",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
         Switch(checked = alarm.enabled, onCheckedChange = onToggle)
     }
 }
@@ -453,12 +489,12 @@ private fun AlarmEditorDialog(
     onSave: (AlarmItem) -> Unit,
     onDelete: () -> Unit,
 ) {
+    val context = LocalContext.current
     var draft by remember { mutableStateOf(alarm) }
-    var showTimePicker by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (isNew) "新建闹钟" else "编辑闹钟") },
+        title = { Text(if (isNew) "新建铃声" else "编辑铃声") },
         text = {
             Column(
                 modifier = Modifier
@@ -472,7 +508,17 @@ private fun AlarmEditorDialog(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
                         .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                        .clickable { showTimePicker = true }
+                        .clickable {
+                            TimePickerDialog(
+                                context,
+                                { _, hour, minute ->
+                                    draft = draft.copy(hour = hour, minute = minute)
+                                },
+                                draft.hour,
+                                draft.minute,
+                                true
+                            ).show()
+                        }
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -582,15 +628,6 @@ private fun AlarmEditorDialog(
             }
         }
     )
-
-    if (showTimePicker) {
-        AlarmTimeDialog(
-            hour = draft.hour,
-            minute = draft.minute,
-            onDismiss = { showTimePicker = false },
-            onConfirm = { h, m -> draft = draft.copy(hour = h, minute = m); showTimePicker = false }
-        )
-    }
 }
 
 /** 周一到周日(Calendar 常量) 的索引映射：DAY_INDEX_TO_CAL[0]=MONDAY ... [6]=SUNDAY */
@@ -1320,30 +1357,3 @@ private fun HintCard(
     }
 }
 
-@Composable
-private fun AlarmTimeDialog(
-    hour: Int,
-    minute: Int,
-    onDismiss: () -> Unit,
-    onConfirm: (Int, Int) -> Unit,
-) {
-    val state = rememberTimePickerState(initialHour = hour, initialMinute = minute, is24Hour = true)
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("提醒时间") },
-        text = {
-            Box(
-                modifier = Modifier.fillMaxWidth(),
-                contentAlignment = Alignment.Center
-            ) {
-                TimePicker(state = state)
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(state.hour, state.minute) }) { Text("确定") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
-        }
-    )
-}
