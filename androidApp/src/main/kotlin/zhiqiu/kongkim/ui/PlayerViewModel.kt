@@ -1,11 +1,13 @@
 package zhiqiu.kongkim.ui
 
 import android.app.Application
+import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -129,6 +131,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     init {
         connect()
+        // 被 force-stop / 清理后台后系统会撤掉所有闹钟，回到应用时自动重建
+        AlarmScheduler.scheduleAll(getApplication())
         viewModelScope.launch {
             while (isActive) {
                 // 状态变化走 onEvents 回调，这里只在真正播放时补一次进度，暂停就不做跨进程调用
@@ -347,23 +351,23 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     // ---------- 闹钟：多条 + 重复规则 ----------
 
-    private fun persistAlarms(list: List<AlarmItem>) {
+    private fun persistAlarms(list: List<AlarmItem>): AlarmScheduler.Result {
         prefs.alarms = list
         _alarm.update { it.copy(alarms = list) }
-        AlarmScheduler.scheduleAll(getApplication())
+        return AlarmScheduler.scheduleAll(getApplication())
     }
 
     fun addAlarm(alarm: AlarmItem) {
-        persistAlarms(_alarm.value.alarms + alarm)
-        _notice.value = noticeFor("已添加", alarm)
+        val result = persistAlarms(_alarm.value.alarms + alarm)
+        _notice.value = noticeFor("已添加", alarm, result)
     }
 
     fun updateAlarm(alarm: AlarmItem) {
         val list = _alarm.value.alarms
         val idx = list.indexOfFirst { it.id == alarm.id }
         if (idx < 0) return
-        persistAlarms(list.toMutableList().also { it[idx] = alarm })
-        _notice.value = noticeFor("已保存", alarm)
+        val result = persistAlarms(list.toMutableList().also { it[idx] = alarm })
+        _notice.value = noticeFor("已保存", alarm, result)
     }
 
     fun deleteAlarm(id: String) {
@@ -383,10 +387,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val idx = list.indexOfFirst { it.id == id }
         if (idx < 0) return
         val updated = list[idx].copy(enabled = enabled)
-        persistAlarms(list.toMutableList().also { it[idx] = updated })
-        if (enabled && !canScheduleExactAlarms()) {
+        val result = persistAlarms(list.toMutableList().also { it[idx] = updated })
+        if (enabled && result == AlarmScheduler.Result.INEXACT) {
             _notice.value = AlarmNotice(
-                "已打开 %02d:%02d，但系统还没允许精确闹钟，到点可能不响".format(updated.hour, updated.minute),
+                "已打开 %02d:%02d，但系统未允许精确闹钟，到点会尽量提醒、可能延迟".format(updated.hour, updated.minute),
                 needExactPermission = true,
             )
         }
@@ -395,7 +399,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     /** 列表上显示的下一次响铃，关着的不显示 */
     fun nextRingText(alarm: AlarmItem): String {
         if (!alarm.enabled) return ""
-        if (!canScheduleExactAlarms()) return "未允许精确闹钟，可能不响"
+        if (!canScheduleExactAlarms()) return "未允许精确闹钟，可能延迟"
         val trigger = AlarmRules.nextTriggerMillis(
             alarm,
             System.currentTimeMillis(),
@@ -405,23 +409,33 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         return "下次 ${formatTrigger(trigger)}"
     }
 
-    private fun noticeFor(verb: String, alarm: AlarmItem): AlarmNotice {
+    private fun noticeFor(
+        verb: String,
+        alarm: AlarmItem,
+        result: AlarmScheduler.Result,
+    ): AlarmNotice {
         val time = "%02d:%02d".format(alarm.hour, alarm.minute)
         val name = alarm.label.ifBlank { "铃声" }
         if (!alarm.enabled) return AlarmNotice("$verb $name $time（未开启）")
-        val exact = canScheduleExactAlarms()
         val trigger = AlarmRules.nextTriggerMillis(
             alarm,
             System.currentTimeMillis(),
             _alarm.value.holidays,
             prefs.bigWeekParityValue,
         )
-        val whenText = when {
-            !exact -> "系统还没允许精确闹钟，到点可能不响"
-            trigger == null -> "按当前重复规则不会响"
-            else -> "下次 ${formatTrigger(trigger)}"
+        val whenText = when (result) {
+            AlarmScheduler.Result.EXACT ->
+                if (trigger == null) "按当前重复规则不会响" else "下次 ${formatTrigger(trigger)}"
+            AlarmScheduler.Result.INEXACT -> {
+                val next = if (trigger == null) "暂无下次时间" else "下次 ${formatTrigger(trigger)}"
+                "$next，但未允许精确闹钟，可能延迟"
+            }
+            AlarmScheduler.Result.NONE -> "按当前重复规则不会响"
         }
-        return AlarmNotice("$verb $name $time，$whenText", needExactPermission = !exact)
+        return AlarmNotice(
+            "$verb $name $time，$whenText",
+            needExactPermission = result == AlarmScheduler.Result.INEXACT,
+        )
     }
 
     private fun formatTrigger(trigger: Long): String {
@@ -478,18 +492,81 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun canScheduleExactAlarms(): Boolean = AlarmScheduler.canScheduleExact(getApplication())
 
+    /** 从设置页返回后按最新权限状态重建闹钟 */
+    fun rescheduleAlarms() {
+        AlarmScheduler.scheduleAll(getApplication())
+    }
+
     fun openExactAlarmSettings() {
+        val app = getApplication<Application>()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val app = getApplication<Application>()
-            runCatching {
+            try {
                 app.startActivity(
                     Intent(
                         Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
                         Uri.parse("package:${app.packageName}")
                     ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 )
+                return
+            } catch (_: ActivityNotFoundException) {
+                // 部分 ROM 没有这个设置页，退到应用详情页让用户自己找
             }
         }
+        openAppDetails()
+    }
+
+    fun openNotificationSettings() {
+        val app = getApplication<Application>()
+        try {
+            app.startActivity(
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, app.packageName)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (_: ActivityNotFoundException) {
+            openAppDetails()
+        }
+    }
+
+    fun isIgnoringBatteryOptimizations(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+        val app = getApplication<Application>()
+        val pm = app.getSystemService(PowerManager::class.java) ?: return true
+        return pm.isIgnoringBatteryOptimizations(app.packageName)
+    }
+
+    fun openBatteryOptimizationSettings() {
+        val app = getApplication<Application>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
+                app.startActivity(
+                    Intent(
+                        Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        Uri.parse("package:${app.packageName}")
+                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+                return
+            } catch (_: ActivityNotFoundException) {
+                // 部分 ROM 不支持该意图，退到省电设置列表
+            }
+        }
+        try {
+            app.startActivity(
+                Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (_: ActivityNotFoundException) {
+            openAppDetails()
+        }
+    }
+
+    private fun openAppDetails() {
+        val app = getApplication<Application>()
+        app.startActivity(
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                .setData(Uri.parse("package:${app.packageName}"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
     }
 
     companion object {

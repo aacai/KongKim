@@ -119,8 +119,11 @@ fun HomeScreen() {
 
     val lifecycleOwner = LocalLifecycleOwner.current
     var fullscreen by rememberSaveable { mutableStateOf(false) }
-    var notificationsEnabled by remember { mutableStateOf(true) }
+    var notificationsEnabled by remember {
+        mutableStateOf(NotificationManagerCompat.from(context).areNotificationsEnabled())
+    }
     var exactAlarmsAllowed by remember { mutableStateOf(viewModel.canScheduleExactAlarms()) }
+    var batteryExempt by remember { mutableStateOf(viewModel.isIgnoringBatteryOptimizations()) }
     /** 正在编辑的闹钟：非 null 时弹编辑框；新建时是一个模板 */
     var editingAlarm by remember { mutableStateOf<AlarmItem?>(null) }
     var showHolidayManager by rememberSaveable { mutableStateOf(false) }
@@ -159,6 +162,9 @@ fun HomeScreen() {
                 Lifecycle.Event.ON_RESUME -> {
                     exactAlarmsAllowed = viewModel.canScheduleExactAlarms()
                     notificationsEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
+                    batteryExempt = viewModel.isIgnoringBatteryOptimizations()
+                    // 用户刚在系统设置里改完权限，回来就按最新状态重建
+                    viewModel.rescheduleAlarms()
                 }
                 else -> Unit
             }
@@ -336,9 +342,20 @@ fun HomeScreen() {
                 if (alarm.alarms.isNotEmpty() && !exactAlarmsAllowed) {
                     HintCard(
                         icon = Icons.Outlined.Warning,
-                        text = "系统还未允许精确闹钟，提醒可能延迟",
+                        text = "系统未允许精确闹钟，提醒可能延迟；建议开启以获得准点提醒",
                         actionLabel = "去设置",
                         onAction = viewModel::openExactAlarmSettings,
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                }
+
+                if (alarm.alarms.isNotEmpty() && !batteryExempt) {
+                    HintCard(
+                        icon = Icons.Outlined.Warning,
+                        text = "电池优化可能拦截闹钟；允许后台运行，国产机型还需开启“自启动”",
+                        actionLabel = "去设置",
+                        onAction = viewModel::openBatteryOptimizationSettings,
                         containerColor = MaterialTheme.colorScheme.errorContainer,
                         contentColor = MaterialTheme.colorScheme.onErrorContainer
                     )
@@ -347,9 +364,9 @@ fun HomeScreen() {
                 if (!notificationsEnabled) {
                     HintCard(
                         icon = Icons.Outlined.Notifications,
-                        text = "通知权限关闭时，锁屏与通知栏的播放控制可能不可用",
-                        actionLabel = null,
-                        onAction = null,
+                        text = "通知权限关闭时，到点提醒与锁屏播放控制可能不可用",
+                        actionLabel = "去设置",
+                        onAction = viewModel::openNotificationSettings,
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         contentColor = MaterialTheme.colorScheme.onSurfaceVariant
                     )
