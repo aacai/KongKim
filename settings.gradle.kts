@@ -34,3 +34,9 @@ plugins {
 include(":androidApp")
 include(":desktopApp")
 include(":shared")
+
+// okui 子模块：applewidgets-ui 基础组件 + oink 主题（oink 依赖前者）
+include(":applewidgets-ui")
+project(":applewidgets-ui").projectDir = file("okui/applewidgets-ui")
+include(":oink")
+project(":oink").projectDir = file("okui/oink")

@@ -1,15 +1,13 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
-
 package zhiqiu.kongkim.ui
 
 import android.Manifest
-import android.app.TimePickerDialog
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -31,6 +30,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Headphones
@@ -51,30 +51,28 @@ import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CalendarViewWeek
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Warning
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.ui.window.Dialog
+import zhiqiu.applewidgets.kmp.basic.DateComponents
+import zhiqiu.applewidgets.kmp.basic.DatePicker
+import zhiqiu.applewidgets.kmp.basic.Surface as AppleSurface
+import zhiqiu.applewidgets.kmp.basic.SurfaceDefaults
+import zhiqiu.applewidgets.kmp.basic.TimePicker
+import zhiqiu.applewidgets.kmp.oink.basic.OinkButton
+import zhiqiu.applewidgets.kmp.oink.basic.OinkButtonSize
+import zhiqiu.applewidgets.kmp.oink.basic.OinkButtonVariant
+import zhiqiu.applewidgets.kmp.oink.basic.OinkIcon
+import zhiqiu.applewidgets.kmp.oink.basic.OinkIconButton
+import zhiqiu.applewidgets.kmp.oink.basic.OinkProgress
+import zhiqiu.applewidgets.kmp.oink.basic.OinkSlider
+import zhiqiu.applewidgets.kmp.oink.basic.OinkSwitch
+import zhiqiu.applewidgets.kmp.oink.basic.OinkText
+import zhiqiu.applewidgets.kmp.oink.form.OinkTextField
+import zhiqiu.applewidgets.kmp.oink.overlay.OinkToastHost
+import zhiqiu.applewidgets.kmp.oink.overlay.OinkToastVariant
+import zhiqiu.applewidgets.kmp.oink.overlay.rememberOinkToastState
+import zhiqiu.applewidgets.kmp.oink.theme.LocalOinkContentColor
+import zhiqiu.applewidgets.kmp.oink.theme.OinkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -91,6 +89,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.app.NotificationManagerCompat
@@ -103,6 +102,7 @@ import androidx.media3.common.Player
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.flow.StateFlow
+import zhiqiu.kongkim.media.AlarmRules
 import zhiqiu.kongkim.media.AlarmItem
 import zhiqiu.kongkim.media.MediaTrack
 import zhiqiu.kongkim.media.WeekParity
@@ -128,7 +128,8 @@ fun HomeScreen() {
     var editingAlarm by remember { mutableStateOf<AlarmItem?>(null) }
     var showHolidayManager by rememberSaveable { mutableStateOf(false) }
     val notice by viewModel.notice.collectAsStateWithLifecycle()
-    val snackbarHostState = remember { SnackbarHostState() }
+    val toastState = rememberOinkToastState()
+    OinkToastHost(state = toastState)
 
     val notificationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -136,14 +137,10 @@ fun HomeScreen() {
 
     LaunchedEffect(notice) {
         val current = notice ?: return@LaunchedEffect
-        val result = snackbarHostState.showSnackbar(
+        toastState.show(
             message = current.text,
-            actionLabel = if (current.needExactPermission) "去设置" else null,
-            duration = if (current.needExactPermission) SnackbarDuration.Long else SnackbarDuration.Short,
+            variant = if (current.needExactPermission) OinkToastVariant.Danger else OinkToastVariant.Success,
         )
-        if (result == SnackbarResult.ActionPerformed) {
-            viewModel.openExactAlarmSettings()
-        }
         viewModel.consumeNotice()
     }
 
@@ -173,7 +170,8 @@ fun HomeScreen() {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize().background(OinkTheme.colors.bg)) {
+        Box(modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
         // 小窗模式：整页只留一块黑底画面，控制交给系统小窗按钮和通知
         if (pipMode) {
             Box(
@@ -186,16 +184,16 @@ fun HomeScreen() {
             return@Box
         }
 
-        Scaffold(
-            containerColor = MaterialTheme.colorScheme.background,
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-        ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(OinkTheme.colors.bg),
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp),
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp)
             ) {
                 AppHeader(isPlaying = player.isPlaying)
@@ -253,6 +251,15 @@ fun HomeScreen() {
                     }
                 }
 
+                SectionHeader("闹钟日历")
+                SectionCard {
+                    AlarmCalendar(
+                        alarms = alarm.alarms,
+                        holidays = alarm.holidays,
+                        thisWeekIsBigWeek = alarm.thisWeekIsBigWeek,
+                    )
+                }
+
                 SectionHeader("闹钟")
                 SectionCard {
                     Column(
@@ -262,10 +269,10 @@ fun HomeScreen() {
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         if (alarm.alarms.isEmpty()) {
-                            Text(
+                            OinkText(
                                 text = "还没有铃声。想加几条都行，早上、晚上、中午都可以，不需要的点右边删除。",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                style = OinkTheme.textStyles.body,
+                                color = OinkTheme.colors.text
                             )
                         }
                         alarm.alarms
@@ -283,13 +290,13 @@ fun HomeScreen() {
                                 )
                             }
 
-                        Button(
+                        OinkButton(
                             onClick = { editingAlarm = viewModel.newAlarmTemplate() },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(Icons.Filled.Add, contentDescription = null)
+                            OinkIcon(Icons.Filled.Add, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
-                            Text("添加铃声")
+                            OinkText("添加铃声")
                         }
 
                         // 节假日管理
@@ -301,25 +308,25 @@ fun HomeScreen() {
                                 .padding(vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
+                            OinkIcon(
                                 imageVector = Icons.Outlined.CalendarMonth,
                                 contentDescription = null,
                                 modifier = Modifier.size(22.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                tint = OinkTheme.colors.text
                             )
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("节假日管理", style = MaterialTheme.typography.titleMedium)
-                                Text(
+                                OinkText("节假日管理", style = OinkTheme.textStyles.h4)
+                                OinkText(
                                     text = "已设 ${alarm.holidays.size} 天 · 勾选“节假日跳过”的闹钟当天不响",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    style = OinkTheme.textStyles.caption,
+                                    color = OinkTheme.colors.text
                                 )
                             }
-                            Icon(
+                            OinkIcon(
                                 imageVector = Icons.Filled.ChevronRight,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                tint = OinkTheme.colors.text
                             )
                         }
 
@@ -331,10 +338,10 @@ fun HomeScreen() {
                             onCheckedChange = viewModel::setThisWeekIsBigWeek
                         )
 
-                        Text(
+                        OinkText(
                             text = "条数不限，点「添加铃声」就能再加。保存后会提示下次响铃时间；到点由本应用直接播放对应版本。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            style = OinkTheme.textStyles.caption,
+                            color = OinkTheme.colors.text
                         )
                     }
                 }
@@ -345,8 +352,8 @@ fun HomeScreen() {
                         text = "系统未允许精确闹钟，提醒可能延迟；建议开启以获得准点提醒",
                         actionLabel = "去设置",
                         onAction = viewModel::openExactAlarmSettings,
-                        containerColor = MaterialTheme.colorScheme.errorContainer,
-                        contentColor = MaterialTheme.colorScheme.onErrorContainer
+                        containerColor = OinkTheme.colors.dangerSoft,
+                        contentColor = OinkTheme.colors.dangerText
                     )
                 }
 
@@ -356,8 +363,8 @@ fun HomeScreen() {
                         text = "电池优化可能拦截闹钟；允许后台运行，国产机型还需开启“自启动”",
                         actionLabel = "去设置",
                         onAction = viewModel::openBatteryOptimizationSettings,
-                        containerColor = MaterialTheme.colorScheme.errorContainer,
-                        contentColor = MaterialTheme.colorScheme.onErrorContainer
+                        containerColor = OinkTheme.colors.dangerSoft,
+                        contentColor = OinkTheme.colors.dangerText
                     )
                 }
 
@@ -367,8 +374,8 @@ fun HomeScreen() {
                         text = "通知权限关闭时，到点提醒与锁屏播放控制可能不可用",
                         actionLabel = "去设置",
                         onAction = viewModel::openNotificationSettings,
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        containerColor = OinkTheme.colors.well,
+                        contentColor = OinkTheme.colors.text
                     )
                 }
 
@@ -390,6 +397,7 @@ fun HomeScreen() {
                 onSpeedChange = viewModel::setSpeed,
                 onExit = { fullscreen = false }
             )
+        }
         }
     }
 
@@ -465,36 +473,34 @@ private fun AlarmListRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(
+            OinkText(
                 text = "%02d:%02d".format(alarm.hour, alarm.minute),
-                style = MaterialTheme.typography.headlineSmall
+                style = OinkTheme.textStyles.h3
             )
             val sub = buildList {
                 if (alarm.label.isNotBlank()) add(alarm.label)
                 add(repeatSummary(alarm))
                 add(alarm.track.label)
             }.joinToString(" · ")
-            Text(
+            OinkText(
                 text = sub,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                style = OinkTheme.textStyles.caption,
+                color = OinkTheme.colors.text
             )
             if (nextText.isNotEmpty()) {
-                Text(
+                OinkText(
                     text = nextText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary
+                    style = OinkTheme.textStyles.caption,
+                    color = OinkTheme.colors.accent
                 )
             }
         }
-        IconButton(onClick = onDelete) {
-            Icon(
-                imageVector = Icons.Filled.Delete,
-                contentDescription = "删除这条铃声",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Switch(checked = alarm.enabled, onCheckedChange = onToggle)
+        OinkIconButton(
+            icon = Icons.Filled.Delete,
+            onClick = onDelete,
+            contentDescription = "删除这条铃声",
+        )
+        OinkSwitch(checked = alarm.enabled, onCheckedChange = onToggle)
     }
 }
 
@@ -506,12 +512,11 @@ private fun AlarmEditorDialog(
     onSave: (AlarmItem) -> Unit,
     onDelete: () -> Unit,
 ) {
-    val context = LocalContext.current
     var draft by remember { mutableStateOf(alarm) }
 
-    AlertDialog(
+    ModalDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (isNew) "新建铃声" else "编辑铃声") },
+        title = { OinkText(if (isNew) "新建铃声" else "编辑铃声") },
         text = {
             Column(
                 modifier = Modifier
@@ -519,55 +524,35 @@ private fun AlarmEditorDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // 时间
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                        .clickable {
-                            TimePickerDialog(
-                                context,
-                                { _, hour, minute ->
-                                    draft = draft.copy(hour = hour, minute = minute)
-                                },
-                                draft.hour,
-                                draft.minute,
-                                true
-                            ).show()
-                        }
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("时间", style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("%02d:%02d".format(draft.hour, draft.minute),
-                            style = MaterialTheme.typography.headlineMedium)
-                    }
-                    Icon(Icons.Filled.Schedule, contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                // 时间：okui 提供的滚轮选择器
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    OinkText("时间", style = OinkTheme.textStyles.label, color = OinkTheme.colors.text)
+                    TimePicker(
+                        hour = draft.hour,
+                        minute = draft.minute,
+                        onValueChange = { h, m -> draft = draft.copy(hour = h, minute = m) },
+                    )
                 }
 
                 // 标签（可选）
-                OutlinedTextField(
+                LabeledField(
                     value = draft.label,
                     onValueChange = { draft = draft.copy(label = it) },
-                    label = { Text("备注（可选，如 晨练 / 晚练）") },
+                    label = { OinkText("备注（可选，如 晨练 / 晚练）") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
 
                 // 练习版本
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("练习版本", style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    OinkText("练习版本", style = OinkTheme.textStyles.label,
+                        color = OinkTheme.colors.text)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         MediaTrack.entries.forEach { option ->
-                            FilterChip(
+                            ChoiceChip(
                                 selected = option == draft.track,
                                 onClick = { draft = draft.copy(track = option) },
-                                label = { Text(option.label) }
+                                label = { OinkText(option.label) }
                             )
                         }
                     }
@@ -575,13 +560,13 @@ private fun AlarmEditorDialog(
 
                 // 重复星期
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("重复", style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    OinkText("重复", style = OinkTheme.textStyles.label,
+                        color = OinkTheme.colors.text)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         DAY_LABELS.forEachIndexed { index, label ->
                             val dayConst = DAY_INDEX_TO_CAL[index]
                             val selected = dayConst in draft.repeatDays
-                            FilterChip(
+                            ChoiceChip(
                                 selected = selected,
                                 onClick = {
                                     draft = draft.copy(
@@ -592,7 +577,7 @@ private fun AlarmEditorDialog(
                                         }
                                     )
                                 },
-                                label = { Text(label) },
+                                label = { OinkText(label) },
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -601,15 +586,15 @@ private fun AlarmEditorDialog(
 
                 // 周奇偶
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("大小周", style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    OinkText("大小周", style = OinkTheme.textStyles.label,
+                        color = OinkTheme.colors.text)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         WeekParity.entries.forEach { parity ->
-                            FilterChip(
+                            ChoiceChip(
                                 selected = draft.weekParity == parity,
                                 onClick = { draft = draft.copy(weekParity = parity) },
                                 label = {
-                                    Text(
+                                    OinkText(
                                         when (parity) {
                                             WeekParity.EVERY -> "每周"
                                             WeekParity.BIG_WEEK -> "仅大周"
@@ -634,14 +619,32 @@ private fun AlarmEditorDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onSave(draft) }) { Text("保存") }
+            OinkButton(
+                onClick = { onSave(draft) },
+                variant = OinkButtonVariant.Accent,
+            ) {
+                OinkText("保存", color = OinkTheme.colors.onAccent)
+            }
         },
         dismissButton = {
-            Row {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 if (!isNew) {
-                    TextButton(onClick = onDelete) { Text("删除", color = MaterialTheme.colorScheme.error) }
+                    OinkButton(
+                        onClick = onDelete,
+                        variant = OinkButtonVariant.Soft,
+                    ) {
+                        OinkText("删除", color = OinkTheme.colors.danger)
+                    }
                 }
-                TextButton(onClick = onDismiss) { Text("取消") }
+                OinkButton(
+                    onClick = onDismiss,
+                    variant = OinkButtonVariant.Soft,
+                ) {
+                    OinkText("取消", color = OinkTheme.colors.text)
+                }
             }
         }
     )
@@ -663,9 +666,17 @@ private fun HolidayManagerDialog(
     var showDatePicker by remember { mutableStateOf(false) }
     val sorted = holidays.sortedDescending()
 
-    AlertDialog(
+    ModalDialog(
         onDismissRequest = onDismiss,
-        title = { Text("节假日管理") },
+        title = { OinkText("节假日管理") },
+        dismissButton = {
+            OinkButton(
+                onClick = onDismiss,
+                variant = OinkButtonVariant.Soft,
+            ) {
+                OinkText("取消", color = OinkTheme.colors.text)
+            }
+        },
         text = {
             Column(
                 modifier = Modifier
@@ -673,65 +684,92 @@ private fun HolidayManagerDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(
+                OinkText(
                     "勾选了“节假日跳过”的闹钟，在这些日期不会响。可手动增删。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    style = OinkTheme.textStyles.caption,
+                    color = OinkTheme.colors.text
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = {
+                    OinkButton(onClick = {
                         val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
                             .format(java.util.Date())
                         onAdd(today)
-                    }) { Text("加今天") }
-                    Button(onClick = {
+                    }) { OinkText("加今天") }
+                    OinkButton(onClick = {
                         val cal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, 1) }
                         onAdd(Sdf.format(cal.time))
-                    }) { Text("加明天") }
-                    Button(onClick = { showDatePicker = true }) { Text("选日期") }
+                    }) { OinkText("加明天") }
+                    OinkButton(onClick = { showDatePicker = true }) { OinkText("选日期") }
                 }
                 if (sorted.isEmpty()) {
-                    Text("暂无节假日", style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    OinkText("暂无节假日", style = OinkTheme.textStyles.body,
+                        color = OinkTheme.colors.text)
                 }
                 sorted.forEach { date ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(date, style = MaterialTheme.typography.bodyLarge,
+                        OinkText(date, style = OinkTheme.textStyles.bodyLarge,
                             modifier = Modifier.weight(1f))
-                        IconButton(onClick = { onRemove(date) }) {
-                            Icon(Icons.Filled.Delete, contentDescription = "删除")
-                        }
+                        OinkIconButton(
+                            icon = Icons.Filled.Delete,
+                            onClick = { onRemove(date) },
+                            contentDescription = "删除",
+                        )
                     }
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("完成") }
+            OinkButton(
+                onClick = onDismiss,
+                variant = OinkButtonVariant.Accent,
+            ) {
+                OinkText("完成", color = OinkTheme.colors.onAccent)
+            }
         }
     )
 
     if (showDatePicker) {
-        val state = rememberDatePickerState()
-        DatePickerDialog(
+        val today = Calendar.getInstance()
+        var picked by remember {
+            mutableStateOf(
+                DateComponents(
+                    year = today.get(Calendar.YEAR),
+                    month = today.get(Calendar.MONTH) + 1,
+                    day = today.get(Calendar.DAY_OF_MONTH),
+                )
+            )
+        }
+        ModalDialog(
             onDismissRequest = { showDatePicker = false },
+            title = { OinkText("选择日期", style = OinkTheme.textStyles.h4) },
+            text = { DatePicker(value = picked, onValueChange = { picked = it }) },
             confirmButton = {
-                TextButton(onClick = {
-                    state.selectedDateMillis?.let { millis ->
-                        val cal = Calendar.getInstance().apply { timeInMillis = millis }
+                OinkButton(
+                    onClick = {
+                        val cal = Calendar.getInstance().apply {
+                            clear()
+                            set(picked.year, picked.month - 1, picked.day)
+                        }
                         onAdd(Sdf.format(cal.time))
-                    }
-                    showDatePicker = false
-                }) { Text("确定") }
+                        showDatePicker = false
+                    },
+                    variant = OinkButtonVariant.Accent,
+                ) {
+                    OinkText("确定", color = OinkTheme.colors.onAccent)
+                }
             },
             dismissButton = {
-                TextButton(onClick = { showDatePicker = false }) { Text("取消") }
-            }
-        ) {
-            DatePicker(state = state)
-        }
+                OinkButton(
+                    onClick = { showDatePicker = false },
+                    variant = OinkButtonVariant.Soft,
+                ) {
+                    OinkText("取消", color = OinkTheme.colors.text)
+                }
+            },
+        )
     }
 }
 
@@ -745,23 +783,23 @@ private fun AppHeader(isPlaying: Boolean) {
             modifier = Modifier
                 .size(44.dp)
                 .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primaryContainer),
+                .background(OinkTheme.colors.accentSoft),
             contentAlignment = Alignment.Center
         ) {
-            Icon(
+            OinkIcon(
                 imageVector = Icons.Filled.SelfImprovement,
                 contentDescription = null,
                 modifier = Modifier.size(24.dp),
-                tint = MaterialTheme.colorScheme.onPrimaryContainer
+                tint = OinkTheme.colors.accentText
             )
         }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text("金刚功", style = MaterialTheme.typography.titleLarge)
-            Text(
+            OinkText("金刚功", style = OinkTheme.textStyles.h3)
+            OinkText(
                 text = "跟着口令，练完全程",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                style = OinkTheme.textStyles.caption,
+                color = OinkTheme.colors.text
             )
         }
         StatusPill(isPlaying = isPlaying)
@@ -771,16 +809,16 @@ private fun AppHeader(isPlaying: Boolean) {
 @Composable
 private fun StatusPill(isPlaying: Boolean) {
     val container = if (isPlaying) {
-        MaterialTheme.colorScheme.primaryContainer
+        OinkTheme.colors.accentSoft
     } else {
-        MaterialTheme.colorScheme.surfaceContainerHigh
+        OinkTheme.colors.well
     }
     val content = if (isPlaying) {
-        MaterialTheme.colorScheme.onPrimaryContainer
+        OinkTheme.colors.accentText
     } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
+        OinkTheme.colors.text
     }
-    Surface(shape = CircleShape, color = container, modifier = Modifier) {
+    Panel(shape = CircleShape, color = container, modifier = Modifier) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -790,14 +828,153 @@ private fun StatusPill(isPlaying: Boolean) {
                 modifier = Modifier
                     .size(8.dp)
                     .clip(CircleShape)
-                    .background(if (isPlaying) MaterialTheme.colorScheme.primary else content)
+                    .background(if (isPlaying) OinkTheme.colors.accent else content)
             )
-            Text(
+            OinkText(
                 text = if (isPlaying) "练习中" else "待机",
-                style = MaterialTheme.typography.labelLarge,
+                style = OinkTheme.textStyles.label,
                 color = content
             )
         }
+    }
+}
+
+private data class CalendarDay(
+    val day: Int,
+    val inMonth: Boolean,
+    val hasAlarm: Boolean,
+    val holiday: Boolean,
+)
+
+@Composable
+private fun AlarmCalendar(
+    alarms: List<AlarmItem>,
+    holidays: Set<String>,
+    thisWeekIsBigWeek: Boolean,
+) {
+    var month by remember {
+        mutableStateOf(
+            Calendar.getInstance().apply {
+                set(Calendar.DAY_OF_MONTH, 1)
+                set(Calendar.HOUR_OF_DAY, 12)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+        )
+    }
+    val parity = AlarmRules.currentWeekParity().let { if (thisWeekIsBigWeek) it else 1 - it }
+    val days = remember(month, alarms, holidays, parity) {
+        buildCalendarDays(month, alarms, holidays, parity)
+    }
+    val today = remember { Calendar.getInstance() }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OinkIconButton(
+                icon = Icons.Filled.ChevronLeft,
+                onClick = { month = (month.clone() as Calendar).apply { add(Calendar.MONTH, -1) } },
+                contentDescription = "上个月",
+            )
+            OinkText(
+                text = "%d年%d月".format(month.get(Calendar.YEAR), month.get(Calendar.MONTH) + 1),
+                style = OinkTheme.textStyles.h4,
+                color = OinkTheme.colors.text,
+                modifier = Modifier.weight(1f),
+                textAlign = TextAlign.Center,
+            )
+            OinkIconButton(
+                icon = Icons.Filled.ChevronRight,
+                onClick = { month = (month.clone() as Calendar).apply { add(Calendar.MONTH, 1) } },
+                contentDescription = "下个月",
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            listOf("一", "二", "三", "四", "五", "六", "日").forEach { label ->
+                OinkText(
+                    text = label,
+                    style = OinkTheme.textStyles.caption,
+                    color = OinkTheme.colors.text,
+                    modifier = Modifier.weight(1f),
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+        days.chunked(7).forEach { week ->
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                week.forEach { day ->
+                    val isToday = day.inMonth &&
+                        day.day == today.get(Calendar.DAY_OF_MONTH) &&
+                        month.get(Calendar.YEAR) == today.get(Calendar.YEAR) &&
+                        month.get(Calendar.MONTH) == today.get(Calendar.MONTH)
+                    val background = when {
+                        isToday -> OinkTheme.colors.accentSoft
+                        day.holiday -> OinkTheme.colors.dangerSoft
+                        day.hasAlarm -> OinkTheme.colors.well
+                        else -> Color.Transparent
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(background),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        OinkText(
+                            text = day.day.toString(),
+                            style = OinkTheme.textStyles.caption,
+                            color = OinkTheme.colors.text.copy(alpha = if (day.inMonth) 1f else 0.4f),
+                        )
+                        if (day.hasAlarm) {
+                            Box(
+                                modifier = Modifier
+                                    .size(5.dp)
+                                    .align(Alignment.BottomCenter)
+                                    .clip(CircleShape)
+                                    .background(OinkTheme.colors.accent),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        OinkText(
+            text = "底部圆点表示当天有闹钟；浅红色为节假日",
+            style = OinkTheme.textStyles.caption,
+            color = OinkTheme.colors.text,
+        )
+    }
+}
+
+private fun buildCalendarDays(
+    month: Calendar,
+    alarms: List<AlarmItem>,
+    holidays: Set<String>,
+    bigWeekParity: Int,
+): List<CalendarDay> {
+    val cal = (month.clone() as Calendar).apply {
+        firstDayOfWeek = Calendar.MONDAY
+        set(Calendar.DAY_OF_MONTH, 1)
+        set(Calendar.HOUR_OF_DAY, 12)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+    val offset = (cal.get(Calendar.DAY_OF_WEEK) - Calendar.MONDAY + 7) % 7
+    cal.add(Calendar.DAY_OF_MONTH, -offset)
+    return (0 until 42).map {
+        CalendarDay(
+            day = cal.get(Calendar.DAY_OF_MONTH),
+            inMonth = cal.get(Calendar.MONTH) == month.get(Calendar.MONTH) &&
+                cal.get(Calendar.YEAR) == month.get(Calendar.YEAR),
+            hasAlarm = alarms.any { alarm -> AlarmRules.matches(alarm, cal, holidays, bigWeekParity) },
+            holiday = AlarmRules.isHoliday(cal, holidays),
+        ).also { cal.add(Calendar.DAY_OF_MONTH, 1) }
     }
 }
 
@@ -808,25 +985,25 @@ private fun SectionHeader(title: String) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text(
+        OinkText(
             text = title,
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            style = OinkTheme.textStyles.h4,
+            color = OinkTheme.colors.text
         )
         Box(
             modifier = Modifier
                 .height(1.dp)
                 .weight(1f)
-                .background(MaterialTheme.colorScheme.outlineVariant)
+                .background(OinkTheme.colors.line)
         )
     }
 }
 
 @Composable
 private fun SectionCard(content: @Composable () -> Unit) {
-    Surface(
+    Panel(
         shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = OinkTheme.colors.wellHi,
         modifier = Modifier.fillMaxWidth()
     ) { content() }
 }
@@ -846,10 +1023,9 @@ private fun NowPlayingCard(
     onRetry: () -> Unit,
     onEnterFullscreen: () -> Unit,
 ) {
-    Surface(
+    Panel(
         shape = RoundedCornerShape(28.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        tonalElevation = 2.dp,
+        color = OinkTheme.colors.surface,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column {
@@ -866,24 +1042,24 @@ private fun NowPlayingCard(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
+                        OinkText(
                             text = state.track.label,
-                            style = MaterialTheme.typography.titleLarge
+                            style = OinkTheme.textStyles.h3
                         )
-                        Text(
+                        OinkText(
                             text = "${if (state.audioOnly) "音频" else "画面"}模式 · " + when {
                                 state.errorMessage != null -> "播放异常"
                                 state.isPlaying -> "正在播放"
                                 else -> "已暂停"
                             },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            style = OinkTheme.textStyles.caption,
+                            color = OinkTheme.colors.text
                         )
                     }
-                    Text(
+                    OinkText(
                         text = PlayerViewModel.formatTime(state.durationMs, state.durationMs),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        style = OinkTheme.textStyles.label,
+                        color = OinkTheme.colors.text
                     )
                 }
 
@@ -893,8 +1069,8 @@ private fun NowPlayingCard(
                         text = message,
                         actionLabel = "重试",
                         onAction = onRetry,
-                        containerColor = MaterialTheme.colorScheme.errorContainer,
-                        contentColor = MaterialTheme.colorScheme.onErrorContainer
+                        containerColor = OinkTheme.colors.dangerSoft,
+                        contentColor = OinkTheme.colors.dangerText
                     )
                 }
 
@@ -914,19 +1090,21 @@ private fun NowPlayingCard(
                         description = "后退 ${SKIP_SECONDS} 秒",
                         onClick = onSkipBackward
                     )
-                    FilledIconButton(
+                    OinkButton(
                         onClick = onTogglePlay,
                         modifier = Modifier.size(76.dp),
-                        shape = CircleShape
+                        variant = OinkButtonVariant.Accent,
+                        insideMargin = PaddingValues(0.dp),
                     ) {
-                        Icon(
+                        OinkIcon(
                             imageVector = if (state.isPlaying) {
                                 Icons.Filled.Pause
                             } else {
                                 Icons.Filled.PlayArrow
                             },
                             contentDescription = if (state.isPlaying) "暂停" else "播放",
-                            modifier = Modifier.size(38.dp)
+                            modifier = Modifier.size(38.dp),
+                            tint = OinkTheme.colors.onAccent,
                         )
                     }
                     SkipButton(
@@ -937,36 +1115,38 @@ private fun NowPlayingCard(
                 }
 
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
+                    OinkText(
                         text = "倍速",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = OinkTheme.textStyles.label,
+                        color = OinkTheme.colors.text,
                         modifier = Modifier.width(44.dp)
                     )
                     PlayerViewModel.SPEED_OPTIONS.forEach { option ->
-                        FilterChip(
+                        ChoiceChip(
                             selected = option == state.speed,
                             onClick = { onSpeedChange(option) },
-                            label = { Text(PlayerViewModel.formatSpeed(option)) }
+                            label = { OinkText(PlayerViewModel.formatSpeed(option)) }
                         )
                     }
                 }
 
-                TextButton(
+                ActionText(
                     onClick = onRestart,
                     modifier = Modifier.align(Alignment.CenterHorizontally)
                 ) {
-                    Icon(
+                    OinkIcon(
                         imageVector = Icons.Filled.RestartAlt,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(Modifier.width(6.dp))
-                    Text("从头播放")
+                    OinkText("从头播放")
                 }
             }
         }
@@ -988,7 +1168,7 @@ private fun MediaStage(
             .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
             .background(
                 if (state.audioOnly) {
-                    MaterialTheme.colorScheme.surfaceContainerHigh
+                    OinkTheme.colors.well
                 } else {
                     Color.Black
                 }
@@ -1000,9 +1180,9 @@ private fun MediaStage(
             StageSurface(sessionPlayer = sessionPlayer, onTogglePlay = onTogglePlay)
         }
         if (sessionPlayer == null) {
-            Text(
+            OinkText(
                 text = "正在连接播放服务…",
-                style = MaterialTheme.typography.labelLarge,
+                style = OinkTheme.textStyles.label,
                 color = Color.White
             )
         }
@@ -1062,21 +1242,12 @@ private fun StageControls(
             .background(Color.Black.copy(alpha = 0.45f)),
         contentAlignment = Alignment.Center
     ) {
-        IconButton(
+        OinkIconButton(
+            icon = if (fullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
             onClick = onToggleFullscreen,
-            modifier = Modifier.size(42.dp)
-        ) {
-            Icon(
-                imageVector = if (fullscreen) {
-                    Icons.Filled.FullscreenExit
-                } else {
-                    Icons.Filled.Fullscreen
-                },
-                contentDescription = if (fullscreen) "退出全屏" else "全屏播放",
-                tint = Color.White,
-                modifier = Modifier.size(22.dp)
-            )
-        }
+            modifier = Modifier.size(42.dp),
+            contentDescription = if (fullscreen) "退出全屏" else "全屏播放",
+        )
     }
 }
 
@@ -1088,8 +1259,8 @@ private fun AudioModeOverlay() {
             .background(
                 Brush.linearGradient(
                     listOf(
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.30f),
-                        MaterialTheme.colorScheme.surfaceContainerHighest
+                        OinkTheme.colors.accentSoft.copy(alpha = 0.30f),
+                        OinkTheme.colors.well2
                     )
                 )
             ),
@@ -1103,20 +1274,20 @@ private fun AudioModeOverlay() {
                 modifier = Modifier
                     .size(92.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceContainerLowest),
+                    .background(OinkTheme.colors.surface),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
+                OinkIcon(
                     imageVector = Icons.Filled.Headphones,
                     contentDescription = null,
                     modifier = Modifier.size(40.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    tint = OinkTheme.colors.text
                 )
             }
-            Text(
+            OinkText(
                 text = "音频模式",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                style = OinkTheme.textStyles.label,
+                color = OinkTheme.colors.text
             )
         }
     }
@@ -1132,21 +1303,21 @@ private fun SkipButton(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        FilledTonalIconButton(
+        OinkButton(
             onClick = onClick,
             modifier = Modifier.size(58.dp),
-            shape = CircleShape
+            insideMargin = PaddingValues(0.dp),
         ) {
-            Icon(
+            OinkIcon(
                 imageVector = icon,
                 contentDescription = description,
-                modifier = Modifier.size(28.dp)
+                modifier = Modifier.size(28.dp),
             )
         }
-        Text(
+        OinkText(
             text = "$SKIP_SECONDS 秒",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            style = OinkTheme.textStyles.micro,
+            color = OinkTheme.colors.text
         )
     }
 }
@@ -1159,8 +1330,8 @@ private fun PositionScrubber(
     modifier: Modifier = Modifier,
 ) {
     if (durationMs <= 0L) {
-        LinearProgressIndicator(
-            progress = { 0f },
+        OinkProgress(
+            progress = 0f,
             modifier = modifier
                 .fillMaxWidth()
                 .height(4.dp)
@@ -1172,7 +1343,7 @@ private fun PositionScrubber(
     var dragPosition by remember { mutableStateOf<Float?>(null) }
     val shown = (dragPosition ?: positionMs.toFloat()).coerceIn(0f, durationMs.toFloat())
     Column(modifier = modifier) {
-        Slider(
+        OinkSlider(
             value = shown,
             onValueChange = { dragPosition = it },
             onValueChangeFinished = {
@@ -1186,15 +1357,15 @@ private fun PositionScrubber(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(
+            OinkText(
                 text = PlayerViewModel.formatTime(positionMs, durationMs),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                style = OinkTheme.textStyles.caption,
+                color = OinkTheme.colors.text
             )
-            Text(
+            OinkText(
                 text = "-" + PlayerViewModel.formatTime(durationMs - positionMs, durationMs),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                style = OinkTheme.textStyles.caption,
+                color = OinkTheme.colors.text
             )
         }
     }
@@ -1208,14 +1379,14 @@ private fun RowScope.VersionTile(
 ) {
     val shape = RoundedCornerShape(20.dp)
     val container = if (selected) {
-        MaterialTheme.colorScheme.primaryContainer
+        OinkTheme.colors.accentSoft
     } else {
-        MaterialTheme.colorScheme.surfaceContainerHigh
+        OinkTheme.colors.well
     }
     val content = if (selected) {
-        MaterialTheme.colorScheme.onPrimaryContainer
+        OinkTheme.colors.accentText
     } else {
-        MaterialTheme.colorScheme.onSurface
+        OinkTheme.colors.text
     }
     Column(
         modifier = Modifier
@@ -1224,7 +1395,7 @@ private fun RowScope.VersionTile(
             .background(container)
             .border(
                 width = if (selected) 0.dp else 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant,
+                color = OinkTheme.colors.line,
                 shape = shape
             )
             .clickable(onClick = onClick)
@@ -1232,28 +1403,28 @@ private fun RowScope.VersionTile(
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
+            OinkText(
                 text = track.label,
-                style = MaterialTheme.typography.titleMedium,
+                style = OinkTheme.textStyles.h4,
                 color = content,
                 modifier = Modifier.weight(1f)
             )
             if (selected) {
-                Icon(
+                OinkIcon(
                     imageVector = Icons.Filled.Check,
                     contentDescription = null,
                     modifier = Modifier.size(20.dp),
-                    tint = MaterialTheme.colorScheme.primary
+                    tint = OinkTheme.colors.accent
                 )
             }
         }
-        Text(
+        OinkText(
             text = if (selected) "当前版本" else "切换版本",
-            style = MaterialTheme.typography.labelSmall,
+            style = OinkTheme.textStyles.micro,
             color = if (selected) {
-                MaterialTheme.colorScheme.primary
+                OinkTheme.colors.accent
             } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
+                OinkTheme.colors.text
             }
         )
     }
@@ -1275,27 +1446,27 @@ private fun SwitchRow(
             modifier = Modifier
                 .size(42.dp)
                 .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                .background(OinkTheme.colors.well2),
             contentAlignment = Alignment.Center
         ) {
-            Icon(
+            OinkIcon(
                 imageVector = icon,
                 contentDescription = null,
                 modifier = Modifier.size(22.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                tint = OinkTheme.colors.text
             )
         }
         Spacer(Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(
+            OinkText(title, style = OinkTheme.textStyles.h4)
+            OinkText(
                 text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                style = OinkTheme.textStyles.caption,
+                color = OinkTheme.colors.text
             )
         }
         Spacer(Modifier.width(12.dp))
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        OinkSwitch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 
@@ -1306,27 +1477,27 @@ private fun TimeRow(hour: Int, minute: Int, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .background(OinkTheme.colors.well)
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(
+            OinkText(
                 text = "提醒时间",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                style = OinkTheme.textStyles.caption,
+                color = OinkTheme.colors.text
             )
-            Text(
+            OinkText(
                 text = "%02d:%02d".format(hour, minute),
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onSurface
+                style = OinkTheme.textStyles.h2,
+                color = OinkTheme.colors.text
             )
         }
-        Icon(
+        OinkIcon(
             imageVector = Icons.Filled.Schedule,
             contentDescription = "修改提醒时间",
-            tint = MaterialTheme.colorScheme.onSurfaceVariant
+            tint = OinkTheme.colors.text
         )
     }
 }
@@ -1340,7 +1511,7 @@ private fun HintCard(
     containerColor: Color,
     contentColor: Color,
 ) {
-    Surface(
+    Panel(
         shape = RoundedCornerShape(20.dp),
         color = containerColor,
         modifier = Modifier.fillMaxWidth()
@@ -1349,25 +1520,131 @@ private fun HintCard(
             modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
+            OinkIcon(
                 imageVector = icon,
                 contentDescription = null,
                 modifier = Modifier.size(22.dp),
                 tint = contentColor
             )
             Spacer(Modifier.width(12.dp))
-            Text(
+            OinkText(
                 text = text,
-                style = MaterialTheme.typography.bodySmall,
+                style = OinkTheme.textStyles.caption,
                 color = contentColor,
                 modifier = Modifier.weight(1f)
             )
             if (actionLabel != null && onAction != null) {
-                TextButton(
+                ActionText(
                     onClick = onAction,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
                 ) {
-                    Text(actionLabel, color = contentColor)
+                    OinkText(actionLabel, color = contentColor)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Panel(
+    modifier: Modifier = Modifier,
+    color: Color = OinkTheme.colors.card,
+    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(20.dp),
+    content: @Composable () -> Unit,
+) {
+    AppleSurface(
+        modifier = modifier,
+        shape = shape,
+        colors = SurfaceDefaults.surfaceColors(containerColor = color),
+        content = content,
+    )
+}
+
+@Composable
+private fun ChoiceChip(
+    selected: Boolean,
+    onClick: () -> Unit,
+    label: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val background = if (selected) OinkTheme.colors.accentFill else OinkTheme.colors.fill
+    val foreground = if (selected) OinkTheme.colors.onAccent else OinkTheme.colors.text
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(background)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        androidx.compose.runtime.CompositionLocalProvider(LocalOinkContentColor provides foreground) {
+            label()
+        }
+    }
+}
+
+@Composable
+private fun ActionText(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(),
+    content: @Composable RowScope.() -> Unit,
+) {
+    OinkButton(
+        onClick = onClick,
+        modifier = modifier,
+        variant = OinkButtonVariant.Ghost,
+        size = OinkButtonSize.Sm,
+        insideMargin = contentPadding,
+        content = content,
+    )
+}
+
+@Composable
+private fun LabeledField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    singleLine: Boolean = true,
+) {
+    Column(modifier = modifier) {
+        Box(Modifier.padding(bottom = 4.dp)) { label() }
+        OinkTextField(
+            value = value,
+            onValueChange = onValueChange,
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = singleLine,
+        )
+    }
+}
+
+@Composable
+private fun ModalDialog(
+    onDismissRequest: () -> Unit,
+    title: @Composable () -> Unit,
+    text: @Composable () -> Unit,
+    confirmButton: @Composable () -> Unit,
+    dismissButton: @Composable () -> Unit,
+) {
+    Dialog(onDismissRequest = onDismissRequest) {
+        Panel(
+            shape = RoundedCornerShape(22.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                title()
+                text()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    dismissButton()
+                    confirmButton()
                 }
             }
         }

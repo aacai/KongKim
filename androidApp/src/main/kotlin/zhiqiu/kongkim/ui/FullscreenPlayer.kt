@@ -1,5 +1,3 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
-
 package zhiqiu.kongkim.ui
 
 import android.app.Activity
@@ -46,16 +44,19 @@ import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.BoxScope
+import zhiqiu.applewidgets.kmp.basic.Surface as AppleSurface
+import zhiqiu.applewidgets.kmp.basic.SurfaceDefaults
+import zhiqiu.applewidgets.kmp.oink.basic.OinkButton
+import zhiqiu.applewidgets.kmp.oink.basic.OinkButtonSize
+import zhiqiu.applewidgets.kmp.oink.basic.OinkButtonVariant
+import zhiqiu.applewidgets.kmp.oink.basic.OinkIcon
+import zhiqiu.applewidgets.kmp.oink.basic.OinkIconButton
+import zhiqiu.applewidgets.kmp.oink.basic.OinkProgress
+import zhiqiu.applewidgets.kmp.oink.basic.OinkText
+import zhiqiu.applewidgets.kmp.oink.theme.OinkTheme
+import zhiqiu.applewidgets.kmp.overlay.DropdownMenu
+import zhiqiu.applewidgets.kmp.overlay.DropdownMenuItem as OkMenuItem
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -366,18 +367,18 @@ fun FullscreenPlayer(
         // 水平拖动 seek 时的时间气泡
         if (dragAxis == DragAxis.Scrub && durationMs > 0L) {
             val targetMs = (scrubBaseMs + scrubDeltaMs).coerceIn(0L, durationMs)
-            Surface(
+            Panel(
                 color = Color.Black.copy(alpha = 0.75f),
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 92.dp)
             ) {
-                Text(
+                OinkText(
                     text = "${PlayerViewModel.formatTime(targetMs, durationMs)} / " +
                         PlayerViewModel.formatTime(durationMs, durationMs),
                     color = Color.White,
-                    style = MaterialTheme.typography.labelLarge,
+                    style = OinkTheme.textStyles.label,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                 )
             }
@@ -408,8 +409,8 @@ fun FullscreenPlayer(
                 )
 
                 state.errorMessage?.let { message ->
-                    Surface(
-                        color = MaterialTheme.colorScheme.errorContainer,
+                    Panel(
+                        color = OinkTheme.colors.dangerSoft,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
@@ -419,15 +420,15 @@ fun FullscreenPlayer(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.padding(start = 14.dp, end = 6.dp)
                         ) {
-                            Text(
+                            OinkText(
                                 text = message,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                style = MaterialTheme.typography.bodySmall
+                                color = OinkTheme.colors.dangerText,
+                                style = OinkTheme.textStyles.caption
                             )
-                            TextButton(onClick = onRetry) {
-                                Text(
+                            ActionText(onClick = onRetry) {
+                                OinkText(
                                     text = "重试",
-                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                    color = OinkTheme.colors.dangerText
                                 )
                             }
                         }
@@ -446,10 +447,10 @@ fun FullscreenPlayer(
         }
 
         if (sessionPlayer == null) {
-            Text(
+            OinkText(
                 text = "正在连接播放服务…",
                 color = Color.White.copy(alpha = 0.8f),
-                style = MaterialTheme.typography.labelLarge,
+                style = OinkTheme.textStyles.label,
                 modifier = Modifier
                     .align(Alignment.Center)
                     .padding(top = 110.dp)
@@ -483,62 +484,51 @@ private fun FullscreenTopBar(
             .padding(horizontal = 6.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        IconButton(onClick = onExit) {
-            Icon(
-                imageVector = Icons.Filled.Close,
-                contentDescription = "退出全屏",
-                tint = Color.White
-            )
-        }
+        OinkIconButton(
+            icon = Icons.Filled.Close,
+            onClick = onExit,
+            contentDescription = "退出全屏",
+        )
         Spacer(Modifier.width(2.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(
+            OinkText(
                 text = state.track.label,
                 color = Color.White,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
+                style = OinkTheme.textStyles.h4.copy(fontWeight = FontWeight.SemiBold),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Text(
+            OinkText(
                 text = "${if (state.audioOnly) "音频" else "画面"}模式 · " + when {
                     state.errorMessage != null -> "播放异常"
                     state.isPlaying -> "正在播放"
                     else -> "已暂停"
                 },
                 color = Color.White.copy(alpha = 0.75f),
-                style = MaterialTheme.typography.bodySmall,
+                style = OinkTheme.textStyles.caption,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
         Box {
-            TextButton(onClick = { speedMenuOpen = true }) {
-                Text(
+            ActionText(onClick = { speedMenuOpen = true }) {
+                OinkText(
                     text = PlayerViewModel.formatSpeed(state.speed),
                     color = Color.White,
-                    style = MaterialTheme.typography.labelLarge
+                    style = OinkTheme.textStyles.label
                 )
             }
             DropdownMenu(
                 expanded = speedMenuOpen,
-                onDismissRequest = { speedMenuOpen = false }
-            ) {
-                PlayerViewModel.SPEED_OPTIONS.forEach { option ->
-                    DropdownMenuItem(
-                        text = { Text(PlayerViewModel.formatSpeed(option)) },
-                        onClick = {
-                            onSpeedChange(option)
-                            speedMenuOpen = false
-                        },
-                        trailingIcon = {
-                            if (option == state.speed) {
-                                Icon(Icons.Filled.Check, contentDescription = null)
-                            }
-                        }
+                onDismissRequest = { speedMenuOpen = false },
+                items = PlayerViewModel.SPEED_OPTIONS.map { option ->
+                    OkMenuItem(
+                        title = PlayerViewModel.formatSpeed(option),
+                        checked = option == state.speed,
+                        onClick = { onSpeedChange(option) },
                     )
-                }
-            }
+                },
+            )
         }
     }
 }
@@ -571,10 +561,10 @@ private fun FullscreenCenterControls(
                 modifier = Modifier.size(84.dp),
                 contentAlignment = Alignment.Center
             ) {
-                CircularProgressIndicator(
+                OinkProgress(
+                    progress = null,
                     color = Color.White,
-                    strokeWidth = 3.dp,
-                    modifier = Modifier.size(40.dp)
+                    modifier = Modifier.width(40.dp),
                 )
             }
 
@@ -625,10 +615,10 @@ private fun FullscreenBottomBar(
             .padding(horizontal = 14.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
+        OinkText(
             text = PlayerViewModel.formatTime(positionMs, durationMs),
             color = Color.White,
-            style = MaterialTheme.typography.labelMedium
+            style = OinkTheme.textStyles.caption
         )
         PlayerProgressBar(
             positionMs = positionMs,
@@ -639,21 +629,19 @@ private fun FullscreenBottomBar(
                 .weight(1f)
                 .padding(horizontal = 10.dp)
         )
-        Text(
+        OinkText(
             text = "-" + PlayerViewModel.formatTime(
                 (durationMs - positionMs).coerceAtLeast(0L),
                 durationMs
             ),
             color = Color.White,
-            style = MaterialTheme.typography.labelMedium
+            style = OinkTheme.textStyles.caption
         )
-        IconButton(onClick = onExit) {
-            Icon(
-                imageVector = Icons.Filled.FullscreenExit,
-                contentDescription = "退出全屏",
-                tint = Color.White
-            )
-        }
+        OinkIconButton(
+            icon = Icons.Filled.FullscreenExit,
+            onClick = onExit,
+            contentDescription = "退出全屏",
+        )
     }
 }
 
@@ -673,7 +661,7 @@ private fun StageIconButton(
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Icon(
+        OinkIcon(
             imageVector = icon,
             contentDescription = description,
             tint = Color.White,
@@ -754,16 +742,16 @@ private fun SeekRipple(forward: Boolean) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Icon(
+            OinkIcon(
                 imageVector = if (forward) Icons.Filled.Forward10 else Icons.Filled.Replay10,
                 contentDescription = null,
                 tint = Color.White,
                 modifier = Modifier.size(30.dp)
             )
-            Text(
+            OinkText(
                 text = "$SKIP_SECONDS 秒",
                 color = Color.White,
-                style = MaterialTheme.typography.labelMedium
+                style = OinkTheme.textStyles.caption
             )
         }
     }
@@ -784,16 +772,16 @@ private fun VerticalLevelIndicator(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Icon(
+        OinkIcon(
             imageVector = icon,
             contentDescription = null,
             tint = Color.White,
             modifier = Modifier.size(24.dp)
         )
-        Text(
+        OinkText(
             text = "${(level * 100).roundToInt()}%",
             color = Color.White,
-            style = MaterialTheme.typography.labelMedium
+            style = OinkTheme.textStyles.caption
         )
         Box(
             modifier = Modifier
@@ -831,17 +819,17 @@ private fun AudioStageOverlay(modifier: Modifier = Modifier) {
                 .background(Color.White.copy(alpha = 0.10f)),
             contentAlignment = Alignment.Center
         ) {
-            Icon(
+            OinkIcon(
                 imageVector = Icons.Filled.Headphones,
                 contentDescription = null,
                 tint = Color.White.copy(alpha = 0.8f),
                 modifier = Modifier.size(44.dp)
             )
         }
-        Text(
+        OinkText(
             text = "音频模式",
             color = Color.White.copy(alpha = 0.7f),
-            style = MaterialTheme.typography.labelLarge
+            style = OinkTheme.textStyles.label
         )
     }
 }
@@ -874,6 +862,34 @@ private fun StageSurface(
         },
         modifier = modifier.fillMaxSize()
     )
+}
+
+@Composable
+private fun Panel(
+    modifier: Modifier = Modifier,
+    color: Color = OinkTheme.colors.card,
+    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(12.dp),
+    content: @Composable () -> Unit,
+) {
+    AppleSurface(
+        modifier = modifier,
+        shape = shape,
+        colors = SurfaceDefaults.surfaceColors(containerColor = color),
+        content = content,
+    )
+}
+
+@Composable
+private fun ActionText(
+    onClick: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    OinkButton(
+        onClick = onClick,
+        variant = OinkButtonVariant.Ghost,
+        size = OinkButtonSize.Sm,
+        insideMargin = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp),
+    ) { content() }
 }
 
 private fun Context.findActivity(): Activity? {
