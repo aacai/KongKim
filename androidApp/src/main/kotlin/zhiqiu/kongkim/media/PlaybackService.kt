@@ -4,12 +4,16 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import androidx.annotation.OptIn
 import androidx.core.graphics.drawable.toBitmap
 import androidx.media3.common.AudioAttributes
@@ -39,6 +43,32 @@ class PlaybackService : MediaSessionService() {
     private var videoTrackDisabled = false
     /** 播完后 stop() 会保留结尾位置，重新点播时必须先重建 media item 才能回到开头 */
     private var stoppedAtEnd = false
+
+    /**
+     * 自己持的唤醒锁：Android 16/17 息屏后系统会更激进地冻结后台进程，
+     * 光靠 ExoPlayer 内置 wakeMode 不够，这里在播放期间持 PARTIAL_WAKE_LOCK，
+     * 保证解码/音频喂数据不因 CPU 休眠中断（修复息屏几秒就停）。
+     */
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    /** 屏幕是否熄灭：息屏时只撤视频输出保音频，亮屏再接回 */
+    private var screenOff = false
+
+    /** 息屏/亮屏广播：服务内部直接改视频轨道，不经过 Activity→VM→SessionCommand 的跨进程竞态 */
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    screenOff = true
+                    mainHandler.post { applyVideoTrack() }
+                }
+                Intent.ACTION_SCREEN_ON -> {
+                    screenOff = false
+                    mainHandler.post { applyVideoTrack() }
+                }
+            }
+        }
+    }
 
     /** 播放中每秒推一次通知，锁屏/通知栏的进度条才会走字 */
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -72,13 +102,29 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            if (isPlaying) startProgressUpdates() else stopProgressUpdates()
+            if (isPlaying) {
+                acquireWakeLock()
+                startProgressUpdates()
+            } else {
+                stopProgressUpdates()
+                releaseWakeLock()
+            }
         }
     }
 
     override fun onCreate() {
         super.onCreate()
         prefs = AppPreferences(this)
+        // 息屏/亮屏只在本服务内处理视频轨道，避免按 Home 进后台时的竞态
+        val screenFilter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(screenReceiver, screenFilter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(screenReceiver, screenFilter)
+        }
         ensureMediaNotificationChannel()
         // 自定义通知：±10 秒按钮 + 进度条 + 剩余时间，各家“岛”/焦点通知也是拾取这条通知
         setMediaNotificationProvider(PlaybackNotificationProvider(this))
@@ -233,17 +279,31 @@ class PlaybackService : MediaSessionService() {
             .build()
 
     /**
-     * 只听声音时撤掉视频轨道，省电也省内存。
-     * 息屏/切后台不用管：ExoPlayer 自己通过 SurfaceHolder 回调撤视频输出保声音，
-     * 亮屏时 surfaceCreated 又会自动接上，之前手动禁用轨道反而和服务端竞态，偶发播不出来。
+     * 只听声音、或屏幕熄灭时撤掉视频轨道：省电省内存，也避免息屏后 Surface 被销毁时
+     * 视频解码器异常把整条播放链路带崩（Android 16/17 上尤其明显）。
+     * 亮屏后自动接回视频。全程在服务内部按屏幕状态切换，不经 Activity→VM→命令的跨进程竞态。
      */
     private fun applyVideoTrack() {
-        val disabled = audioOnly
+        val disabled = audioOnly || screenOff
         if (videoTrackDisabled == disabled) return
         videoTrackDisabled = disabled
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, disabled)
             .build()
+    }
+
+    private fun acquireWakeLock() {
+        if (wakeLock?.isHeld == true) return
+        val lock = (getSystemService(Context.POWER_SERVICE) as? PowerManager)
+            ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKE_LOCK_TAG)
+        lock?.setReferenceCounted(false)
+        lock?.acquire(WAKE_LOCK_TIMEOUT_MS)
+        wakeLock = lock
+    }
+
+    private fun releaseWakeLock() {
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
     }
 
     private fun startProgressUpdates() {
@@ -262,6 +322,8 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         mainHandler.removeCallbacks(progressTick)
+        releaseWakeLock()
+        runCatching { unregisterReceiver(screenReceiver) }
         mediaSession?.run {
             player.removeListener(playerListener)
             player.release()
@@ -316,6 +378,10 @@ class PlaybackService : MediaSessionService() {
         private const val PROGRESS_UPDATE_MS = 1_000L
 
         private const val ARTWORK_SIZE_PX = 192
+
+        /** 播放唤醒锁；超时是兜底，正常由 onIsPlayingChanged 释放 */
+        private const val WAKE_LOCK_TAG = "kongkim:playback"
+        private const val WAKE_LOCK_TIMEOUT_MS = 2 * 60 * 60 * 1000L // 2 小时，足够一整套跟练
 
         const val ACTION_CONFIG = "zhiqiu.kongkim.action.CONFIG"
         const val ACTION_ALARM = "zhiqiu.kongkim.action.ALARM"
